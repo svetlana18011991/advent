@@ -848,7 +848,7 @@ body{background:linear-gradient(120deg,#eef5f5,#f4f6fa 58%,#fcf7ef)}
 .scratch-launch-area{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap}
 .scratch-launch{border:1px solid #b4c8d5;border-radius:12px;background:linear-gradient(140deg,#fffdfa,#eaf6ff);color:#275176;box-shadow:0 2px 7px #1b34551b;padding:10px 14px;font-size:14px;font-weight:850;cursor:pointer;white-space:nowrap}
 .scratch-launch:hover{background:#ddf0ff;border-color:#77a8ca}
-.scratch-overlay{position:fixed;inset:0;z-index:350;background:rgba(8,27,53,.79);backdrop-filter:blur(6px);padding:14px;display:flex;align-items:center;justify-content:center}
+.scratch-overlay{position:fixed;inset:0;z-index:350;background:#20364f;padding:14px;display:flex;align-items:center;justify-content:center}
 .scratch-shell{width:min(1460px,100%);height:min(920px,97vh);display:flex;flex-direction:column;overflow:hidden;background:#f9fcff;border:2px solid #c5d6e4;border-radius:22px;box-shadow:0 30px 100px #051428a6;color:#273a55;font-family:system-ui,'Segoe UI',sans-serif}
 .scratch-top{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 19px;background:linear-gradient(115deg,#f8eee4,#e5f0fb);border-bottom:1px solid #d7e2eb}
 .scratch-brand{display:flex;align-items:center;gap:12px}.scratch-emoji{font-size:30px;display:grid;place-items:center;border-radius:12px;width:46px;height:46px;background:white}
@@ -867,7 +867,8 @@ body{background:linear-gradient(120deg,#eef5f5,#f4f6fa 58%,#fcf7ef)}
 .scratch-color input{width:38px;height:32px;padding:2px;border-radius:8px;border:1px solid #cbd5df;background:white}
 .scratch-size input{width:88px;accent-color:#1580ba}.scratch-size span{min-width:14px;text-align:center}
 .scratch-paper{flex:1;position:relative;min-height:120px;touch-action:none;overflow:hidden;cursor:crosshair;background-color:#fff;background-image:linear-gradient(#e6edf5 1px,transparent 1px),linear-gradient(90deg,#e6edf5 1px,transparent 1px);background-size:28px 28px}
-.scratch-paper canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;overscroll-behavior:contain}
+.scratch-paper canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}
+body.scratch-active #playerRoot *,body.scratch-active #modalHost *,body.scratch-active #editorRoot *{animation-play-state:paused!important}
 .scratch-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 13px;background:#f7fafc;border-top:1px solid #e2eaf1;color:#61788e;font-size:12px}
 .scratch-finish{background:#147c75;border-color:#147c75;color:white;font-size:14px;padding:10px 16px}
 @media(max-width:850px){.scratch-overlay{padding:6px}.scratch-shell{height:99vh;border-radius:13px}.scratch-main{grid-template-columns:1fr;grid-template-rows:auto minmax(320px,1fr);overflow:hidden}.scratch-question{padding:10px 15px;max-height:190px;border-right:0;border-bottom:1px solid #d7e1ec}.scratch-question h3{font-size:17px;margin:6px 0}.scratch-question-text{font-size:16px}.scratch-question p{display:none}.scratch-toolbar{gap:5px}.scratch-bottom span{display:none}}
@@ -1336,7 +1337,7 @@ function storageIsAvailable(){try{const key='cozy_advent_test_'+p.id;localStorag
 
 const SCRATCH_STORAGE_PREFIX='cozy_advent_scratch_v1_';
 let scratchDrafts={};
-let activeScratch={index:-1,canvas:null,ctx:null,observer:null,paint:false,pointerId:null,stroke:null,baseWidth:0,baseHeight:0,raf:0,pen:'#233a66',thickness:4,tool:'pen'};
+let activeScratch={index:-1,canvas:null,ctx:null,observer:null,paint:false,pointerId:null,stroke:null,baseWidth:0,baseHeight:0,rect:null,raf:0,saveTimer:0,dirty:false,pen:'#233a66',thickness:4,tool:'pen'};
 function scratchStorageKey(){return SCRATCH_STORAGE_PREFIX+p.id;}
 function validateScratchDrafts(value){
  const out={};if(!value||typeof value!=='object'||Array.isArray(value))return out;
@@ -2146,8 +2147,13 @@ function showTask(i){
  $('#studentAnswer')?.focus();
 }
 
-function scratchPoint(ev, canvas){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(1,(ev.clientX-r.left)/Math.max(1,r.width))),Math.max(0,Math.min(1,(ev.clientY-r.top)/Math.max(1,r.height)))];}
-function scratchDrawStroke(ctx,stroke,w,h){
+function scratchPoint(ev, rect){return [Math.max(0,Math.min(1,(ev.clientX-rect.left)/Math.max(1,rect.width))),Math.max(0,Math.min(1,(ev.clientY-rect.top)/Math.max(1,rect.height)))];}
+// Do not stringify the whole draft or access synchronous storage between pen strokes.
+function flushScratchSave(){const s=activeScratch;clearTimeout(s.saveTimer);s.saveTimer=0;if(!s.dirty)return;s.dirty=false;saveScratchDrafts();}
+function scheduleScratchSave(){const s=activeScratch;s.dirty=true;clearTimeout(s.saveTimer);s.saveTimer=setTimeout(()=>{if(s.paint){scheduleScratchSave();return;}flushScratchSave();},700);}
+window.addEventListener('pagehide',()=>{if(activeScratch.paint)finishScratchStroke();flushScratchSave();});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(activeScratch.paint)finishScratchStroke();flushScratchSave();}});
+function scratchDrawStroke(ctx,stroke,w,h,finish=true){
  const pts=stroke.points||[];if(!pts.length)return;
  const scale=Math.min(w/850,h/570)*1.25;
  const toPx=pt=>({x:pt[0]*w,y:pt[1]*h});
@@ -2156,31 +2162,21 @@ function scratchDrawStroke(ctx,stroke,w,h){
  const first=toPx(pts[0]);if(pts.length===1){ctx.beginPath();ctx.arc(first.x,first.y,ctx.lineWidth/2,0,Math.PI*2);ctx.fill();ctx.restore();return;}
  ctx.beginPath();ctx.moveTo(first.x,first.y);
  for(let i=1;i<pts.length;i++){const prev=toPx(pts[i-1]),now=toPx(pts[i]);const mid={x:(prev.x+now.x)/2,y:(prev.y+now.y)/2};ctx.quadraticCurveTo(prev.x,prev.y,mid.x,mid.y);}
- const last=toPx(pts[pts.length-1]);ctx.lineTo(last.x,last.y);ctx.stroke();ctx.restore();
+ if(finish){const last=toPx(pts[pts.length-1]);ctx.lineTo(last.x,last.y);}ctx.stroke();ctx.restore();
 }
-/* v11.6: draw only fresh pen points; replay old strokes only on resize/undo/clear.
-   This keeps the drawing responsive even with a full page of handwriting. */
-function paintScratchSegment(stroke, points) {
-  const s=activeScratch, canvas=s.canvas,ctx=s.ctx;
-  if(!ctx || !canvas || !points.length) return;
-  const r=canvas.getBoundingClientRect(),w=r.width,h=r.height;
-  const scale=Math.min(w/850,h/570)*1.25;
-  ctx.save();
-  ctx.globalCompositeOperation=stroke.eraser?'destination-out':'source-over';
-  ctx.strokeStyle=stroke.color;
-  ctx.fillStyle=stroke.color;
-  ctx.lineCap='round';ctx.lineJoin='round';
-  ctx.lineWidth=stroke.size*Math.max(.75,scale)*(stroke.eraser?4:1);
-  ctx.beginPath();
-  ctx.moveTo(points[0][0]*w,points[0][1]*h);
-  if(points.length===1){
-    ctx.arc(points[0][0]*w,points[0][1]*h,ctx.lineWidth/2,0,Math.PI*2);
-    ctx.fill();
-  }else{
-    for(let j=1;j<points.length;j++)ctx.lineTo(points[j][0]*w,points[j][1]*h);
-    ctx.stroke();
-  }
-  ctx.restore();
+/* Incremental midpoint smoothing. Only the new path is painted, with cached dimensions. */
+function paintScratchSegment(stroke,start,finish=false){
+ const s=activeScratch,ctx=s.ctx,w=s.baseWidth,h=s.baseHeight,pts=stroke.points;
+ if(!ctx||!w||!h||!pts.length)return;
+ ctx.save();ctx.globalCompositeOperation=stroke.eraser?'destination-out':'source-over';ctx.strokeStyle=stroke.color;ctx.fillStyle=stroke.color;ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.lineWidth=stroke.size*Math.max(.75,Math.min(w/850,h/570)*1.25)*(stroke.eraser?4:1);
+ if(pts.length===1){ctx.beginPath();ctx.arc(pts[0][0]*w,pts[0][1]*h,ctx.lineWidth/2,0,Math.PI*2);ctx.fill();ctx.restore();return;}
+ const i=Math.max(1,start),prev=pts[i-1];
+ const before=i>1?pts[i-2]:prev;
+ ctx.beginPath();ctx.moveTo((before[0]+prev[0])*w/2,(before[1]+prev[1])*h/2);
+ for(let j=i;j<pts.length;j++){const a=pts[j-1],b=pts[j];ctx.quadraticCurveTo(a[0]*w,a[1]*h,(a[0]+b[0])*w/2,(a[1]+b[1])*h/2);}
+ if(finish){const last=pts[pts.length-1];ctx.lineTo(last[0]*w,last[1]*h);}
+ ctx.stroke();ctx.restore();
 }
 
 function redrawScratch(){
@@ -2189,22 +2185,24 @@ function redrawScratch(){
  const ratio=Math.min(2,window.devicePixelRatio||1),ww=Math.round(r.width*ratio),hh=Math.round(r.height*ratio);
  if(c.width!==ww||c.height!==hh){c.width=ww;c.height=hh;}
  const ctx=c.getContext('2d');if(!ctx)return;
+ s.rect=r;s.baseWidth=r.width;s.baseHeight=r.height;
  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,r.width,r.height);
- const list=[...(scratchDrafts[s.index]||[])];if(s.stroke)list.push(s.stroke);
+ const list=scratchDrafts[s.index]||[];
  for(const stroke of list)scratchDrawStroke(ctx,stroke,r.width,r.height);
+ if(s.stroke)scratchDrawStroke(ctx,s.stroke,r.width,r.height,false);
  s.ctx=ctx;
 }
 function requestScratchRedraw(){const s=activeScratch;if(s.raf)return;s.raf=requestAnimationFrame(()=>{s.raf=0;redrawScratch();});}
 function setScratchTool(tool){activeScratch.tool=tool;document.querySelectorAll('[data-scratch-tool]').forEach(b=>{b.classList.toggle('active',b.dataset.scratchTool===tool);b.setAttribute('aria-pressed',String(b.dataset.scratchTool===tool));});}
 function updateScratchButtons(){const list=scratchDrafts[activeScratch.index]||[];const undo=$('#scratchUndo'),clear=$('#scratchClear');if(undo)undo.disabled=list.length===0;if(clear)clear.disabled=list.length===0;}
 function closeScratchpad(){const root=$('#scratchWorkspace');if(!root)return;
- if(activeScratch.paint)finishScratchStroke();activeScratch.observer?.disconnect?.();activeScratch.observer=null;
+ if(activeScratch.paint)finishScratchStroke();flushScratchSave();activeScratch.observer?.disconnect?.();activeScratch.observer=null;
  if(activeScratch.raf)cancelAnimationFrame(activeScratch.raf);activeScratch.raf=0;
- root.remove();activeScratch.canvas=null;activeScratch.ctx=null;activeScratch.index=-1;
+ root.remove();document.body.classList.remove('scratch-active');activeScratch.canvas=null;activeScratch.ctx=null;activeScratch.rect=null;activeScratch.index=-1;
  $('#scratchLaunch')?.focus();
 }
 function finishScratchStroke(){const s=activeScratch;if(!s.paint)return;s.paint=false;
- if(s.stroke){const list=scratchDrafts[s.index]||(scratchDrafts[s.index]=[]);list.push(s.stroke);if(list.length>180)list.shift();s.stroke=null;saveScratchDrafts();updateScratchButtons();}
+ if(s.stroke){paintScratchSegment(s.stroke,s.stroke.points.length,true);const list=scratchDrafts[s.index]||(scratchDrafts[s.index]=[]);list.push(s.stroke);s.stroke=null;if(list.length>180){list.shift();redrawScratch();}scheduleScratchSave();updateScratchButtons();}
  s.pointerId=null;
 }
 function openScratchpad(index){if($('#scratchWorkspace'))return;
@@ -2221,30 +2219,31 @@ function openScratchpad(index){if($('#scratchWorkspace'))return;
  <button class="scratch-tool" id="scratchUndo" type="button">↶ Отменить</button><button class="scratch-tool" id="scratchClear" type="button">Очистить</button>
  </nav><div id="scratchPaper" class="scratch-paper"><canvas id="scratchCanvas" aria-label="Область для рисования"></canvas></div>
  <div class="scratch-bottom"><span>Линии сглаживаются; можно писать прямо на интерактивной доске.</span><button type="button" class="scratch-finish" id="scratchFinish">Готово · к заданию</button></div></div></div></section>`;
- document.body.append(el);
+ document.body.append(el);document.body.classList.add('scratch-active');
  const canvas=$('#scratchCanvas',el);activeScratch.canvas=canvas;
- const down=ev=>{if(ev.button!==undefined&&ev.button!==0&&ev.pointerType!=='touch')return;
-  activeScratch.paint=true;activeScratch.pointerId=ev.pointerId;
-  activeScratch.stroke={color:activeScratch.pen,size:activeScratch.thickness,eraser:activeScratch.tool==='eraser',points:[scratchPoint(ev,canvas)]};
-  canvas.setPointerCapture?.(ev.pointerId);if(!activeScratch.ctx)redrawScratch();paintScratchSegment(activeScratch.stroke,activeScratch.stroke.points);ev.preventDefault();};
- const move=ev=>{if(!activeScratch.paint||ev.pointerId!==activeScratch.pointerId)return;
-  const events=typeof ev.getCoalescedEvents==='function'?ev.getCoalescedEvents():[ev];
-  const points=activeScratch.stroke.points,recent=[points[points.length-1]];
-  for(const sample of (events.length?events:[ev])){
-    const pt=scratchPoint(sample,canvas),prev=points[points.length-1];
-    if((pt[0]-prev[0])**2+(pt[1]-prev[1])**2>0.00000012&&points.length<3000){points.push(pt);recent.push(pt);}
-  }
-  if(recent.length>1)paintScratchSegment(activeScratch.stroke,recent);
-  ev.preventDefault();};
- const end=ev=>{if(ev.pointerId!==activeScratch.pointerId)return;
-  if(activeScratch.paint&&ev.type==='pointerup'){const pt=scratchPoint(ev,canvas),pts=activeScratch.stroke.points;if(pts.length<3000){const last=pts[pts.length-1];pts.push(pt);paintScratchSegment(activeScratch.stroke,[last,pt]);}}finishScratchStroke();try{canvas.releasePointerCapture?.(ev.pointerId);}catch(_){}ev.preventDefault();};
+ const down=ev=>{const s=activeScratch;if(s.paint||(ev.button!==undefined&&ev.button!==0&&ev.pointerType!=='touch'))return;
+  clearTimeout(s.saveTimer);s.saveTimer=0;
+  if(!s.ctx)redrawScratch();s.rect=canvas.getBoundingClientRect();if(!s.ctx)return;
+  s.paint=true;s.pointerId=ev.pointerId;
+  s.stroke={color:s.pen,size:s.thickness,eraser:s.tool==='eraser',points:[scratchPoint(ev,s.rect)]};
+  try{canvas.setPointerCapture?.(ev.pointerId);}catch(_){}paintScratchSegment(s.stroke,0);ev.preventDefault();};
+ const appendSamples=ev=>{const s=activeScratch,pts=s.stroke.points,start=pts.length;
+  let samples=typeof ev.getCoalescedEvents==='function'?ev.getCoalescedEvents():[];
+  if(!samples.length)samples=[ev];
+  for(const sample of samples){const pt=scratchPoint(sample,s.rect),prev=pts[pts.length-1];
+   if(pts.length<3000&&(pt[0]!==prev[0]||pt[1]!==prev[1]))pts.push(pt);}
+  if(pts.length>start)paintScratchSegment(s.stroke,start);
+ };
+ const move=ev=>{const s=activeScratch;if(!s.paint||ev.pointerId!==s.pointerId)return;appendSamples(ev);ev.preventDefault();};
+ const end=ev=>{const s=activeScratch;if(!s.paint||ev.pointerId!==s.pointerId)return;
+  if(ev.type==='pointerup')appendSamples(ev);finishScratchStroke();try{canvas.releasePointerCapture?.(ev.pointerId);}catch(_){}ev.preventDefault();};
  canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);
- canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',end);
+ canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',end);canvas.addEventListener('lostpointercapture',end);
  $$('[data-scratch-tool]',el).forEach(b=>b.onclick=()=>setScratchTool(b.dataset.scratchTool));
  $('#scratchColor',el).oninput=e=>{activeScratch.pen=e.target.value;setScratchTool('pen');};
  $('#scratchThickness',el).oninput=e=>{activeScratch.thickness=Number(e.target.value);$('#scratchSizeLabel',el).textContent=e.target.value;};
- $('#scratchUndo',el).onclick=()=>{const arr=scratchDrafts[index]||[];if(!arr.length)return;arr.pop();saveScratchDrafts();redrawScratch();updateScratchButtons();};
- $('#scratchClear',el).onclick=async()=>{const arr=scratchDrafts[index]||[];if(arr.length&&!await cozyConfirm('Очистить все записи этого черновика?'))return;scratchDrafts[index]=[];saveScratchDrafts();redrawScratch();updateScratchButtons();};
+ $('#scratchUndo',el).onclick=()=>{const arr=scratchDrafts[index]||[];if(!arr.length)return;arr.pop();scheduleScratchSave();redrawScratch();updateScratchButtons();};
+ $('#scratchClear',el).onclick=async()=>{const arr=scratchDrafts[index]||[];if(arr.length&&!await cozyConfirm('Очистить все записи этого черновика?'))return;scratchDrafts[index]=[];scheduleScratchSave();redrawScratch();updateScratchButtons();};
  $('#scratchFinish',el).onclick=$('#scratchClose',el).onclick=closeScratchpad;
  el.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();closeScratchpad();}if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'){ev.preventDefault();$('#scratchUndo',el).click();}});
  activeScratch.observer=new ResizeObserver(()=>requestScratchRedraw());activeScratch.observer.observe($('#scratchPaper',el));
